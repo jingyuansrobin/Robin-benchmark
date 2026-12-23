@@ -4,6 +4,7 @@ const makers:Record<string,string>={
 }
 // Published dates for releases missing from the benchmark metadata.
 const known:Record<string,string>={
+ 'Kimi K3.2 Flash':'2026-12-21',
  'GPT-6.3 Astra':'2026-12-11','GPT-6.1 Terra':'2026-10-26','GPT-6 Luna':'2026-09-22',
  'Gemini Helium':'2026-12-18','Gemini 4 Neon':'2026-11-18','Gemini 4 Hydrogen':'2026-11-12','Gemini 4 Carbon':'2026-11-10',
  'Claude Fable 5.2':'2026-11-09','Claude Opus 5.5':'2026-09-22','Claude Sonnet 5.5':'2026-09-28','Claude Haiku 5.5':'2026-10-07',

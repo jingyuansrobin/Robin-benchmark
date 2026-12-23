@@ -1,27 +1,50 @@
 import {env} from 'cloudflare:workers'
 import {seed} from '../../seed'
-import {z} from 'zod'
 import {addReleaseDates} from '../../recent-data'
-const key='bench-v1.json'
-type Board=Omit<typeof seed,'rows'>&{rows:(typeof seed.rows[number]&{releaseDate?:string})[]}
-async function read():Promise<Board>{return await (await env.BUCKET!.get(key))?.json<Board>()||seed}
-export async function GET(){return Response.json(await read(),{headers:{'cache-control':'no-store'}})}
-export async function POST(req:Request){
- if(!process.env.ROBIN_SYNC_KEY||req.headers.get('x-robin')!==process.env.ROBIN_SYNC_KEY||!req.headers.get('content-type')?.includes('application/json'))return new Response(null,{status:403})
- const old=await read(),body=await req.json() as any
- const check=z.object({release:z.string().date(),rows:z.array(z.object({name:z.string().trim().min(1).max(120).regex(/^[^=+@\-\n\r]/),releaseDate:z.string().date().optional(),effort:z.string().max(24),cost:z.number().positive().max(10000),scores:z.array(z.number().min(0).max(100)).length(5)})).min(10).max(1200)})
- const p=check.safeParse(body.checkOnly&&body.release===old.release?old:body)
- if(!p.success||p.data.release<old.release||new Set(p.data.rows.map(r=>r.name+'|'+r.effort)).size!==p.data.rows.length||p.data.rows.length<old.rows.length*.8)return Response.json({error:'Check release or incomplete rows'},{status:422})
- const prior=new Map(old.rows.map(r=>[r.name,r.releaseDate]))
- const releases=p.data.rows.map(r=>({model:r.name,date:r.releaseDate||prior.get(r.name)||''}))
- if(releases.some(r=>!r.date)){
-  try{
-   const res=await fetch('https://models.dev/api.json',{redirect:'error',signal:AbortSignal.timeout(7000)})
-   if(res.ok)addReleaseDates(releases,await res.json() as Parameters<typeof addReleaseDates>[1])
-  }catch{console.warn('Using saved release dates')}
+import {aaUrl,liveBoard,parseKimi,getText,type Board} from '../../livebench'
+
+type Status={checked:string,attempt?:number,failed?:boolean}
+type Snapshot=Board & Status & {kimi:typeof seed.kimi & Status}
+const key='robin-verified-v2.json'
+const due=(s:Status)=>!s.attempt||Date.now()-s.attempt>(s.failed?1800000:21600000)
+
+async function refresh<T extends Status>(old:T,update:()=>Promise<Partial<T>>,source:string):Promise<T>{
+ if(!due(old))return old
+ const attempt=Date.now()
+ try{
+  const data=await update()
+  return {...old,...data,attempt,checked:new Date().toISOString(),failed:false}
+ }catch(err){
+  console.warn(source,err instanceof Error?err.message.slice(0,100):'unavailable')
+  return {...old,attempt,failed:true}
  }
- const rows=p.data.rows.map((r,i)=>({...r,releaseDate:releases[i].date||undefined}))
- const next={...p.data,rows,checked:new Date().toISOString()}
- await env.BUCKET!.put(key,JSON.stringify(next))
- return Response.json({checked:next.checked,release:next.release,count:next.rows.length})
 }
+async function load():Promise<Snapshot>{
+ const bucket=env.BUCKET!
+ const saved=await bucket.get(key)
+ const old=await saved?.json<Snapshot>()??seed as Snapshot
+ if(!due(old)&&!due(old.kimi))return old
+ const [board,kimi]=await Promise.all([
+  refresh<Snapshot>(old,async()=>{
+   const next=await liveBoard(old)
+   const dates=next.rows.map(r=>({model:r.name,date:r.releaseDate||''}))
+   try{
+    addReleaseDates(dates,JSON.parse(await getText('https://models.dev/api.json')))
+    next.rows.forEach((r,i)=>{if(dates[i].date)r.releaseDate=dates[i].date})
+   }catch{console.warn('Using known model release dates')}
+   return next
+  },'LiveBench'),
+  refresh(old.kimi,async()=>parseKimi(await getText(aaUrl)),'Artificial Analysis')
+ ])
+ const next={...board,kimi}
+ // Concurrent readers may refresh the same revision. Only the first can replace it.
+ const written=await bucket.put(key,JSON.stringify(next),{onlyIf:saved?{etagMatches:saved.etag}:{etagDoesNotMatch:'*'}})
+ if(!written)return await (await bucket.get(key))?.json<Snapshot>()??old
+ return next
+}
+export async function GET(){
+ const data=await load()
+ return Response.json(data,{headers:{'cache-control':'no-store'}})
+}
+// Public clients never provide scores or choose a source.
+export function POST(){return new Response(null,{status:405,headers:{Allow:'GET'}})}

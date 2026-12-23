@@ -1,6 +1,7 @@
 'use client'
 import {useState,useEffect} from 'react'
 import Recent,{useReadings} from './recent'
+import {KimiReference,type KimiData} from './kimi'
 import {catalog} from './catalog'
 import seed from './harness-seed.json'
 import type {Snapshot,Row} from './harness-data'
@@ -16,7 +17,7 @@ function canonical(m:string){
  const key=m.replace(/ \([^()]*\)$/,'')
  return aliases[key]??key
 }
-export default function Harness(){
+export default function Harness({kimi}:{kimi:KimiData}){
  const [data,set]=useState<Snapshot[]>(seed),[brand,setBrand]=useState('DeepSeek'),[requested,pick]=useState('')
  const readings=useReadings()
  useEffect(()=>{if(location.hash==='#recent')pick('DeepSeek V4.1 Flash 1214')},[])
@@ -25,7 +26,7 @@ export default function Harness(){
  update();const t=setInterval(update,900000);return()=>clearInterval(t)
  },[])
  const groups=[2,0,1].flatMap(idx=>[...new Set(data[idx].rows.map(r=>r.model))].map(model=>({idx,model,key:canonical(model)})))
- const {list,brands}=catalog(groups.map(g=>g.key),readings)
+ const {list,brands}=catalog([...groups.map(g=>g.key),kimi.model],readings)
  const current=list.has(brand)?brand:brands[0],options=list.get(current)!
  const choice=options.includes(requested)?requested:options[0]
  const selected=groups.filter(g=>g.key===choice)
@@ -37,7 +38,7 @@ export default function Harness(){
  </select></label>
  <div className="modelpills">{options.map(n=><button key={n} aria-pressed={choice===n} onClick={()=>pick(n)}>{n}</button>)}</div>
  <div key={choice}>
- {selected.length===0&&<Reference data={readings} model={choice}/>}
+ {selected.length===0&&(records.length?<Reference data={readings} model={choice}/>:choice===kimi.model?<KimiReference data={kimi} harness/>:null)}
  {selected.map(({idx,model})=><Result key={idx+model} idx={idx} group={data[idx]} model={model}/>)}
  {records.length>0&&<details className="hextra"><summary>查看其他公开记录（仅供参考）</summary><Recent data={readings} model={choice}/></details>}
  <p id="hmethod" className="hnote">每家仅展示已收录的最新 3 款，日期缺失时排在已知日期之后。仅同一评测集、版本和推理档位的对照参与排名。</p>

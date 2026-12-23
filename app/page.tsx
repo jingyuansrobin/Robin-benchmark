@@ -1,6 +1,7 @@
 'use client'
 import {useEffect,useState,useRef} from 'react'
 import {ChartNoAxesColumn,SlidersHorizontal,Download,BookOpen,X,RotateCw,Search,ChevronDown,Check,TrendingUp,ArrowUpDown} from 'lucide-react'
+import {KimiReference,type KimiData} from './kimi'
 import Harness from './harness'
 import {latestRows,pareto,boardCSV} from './catalog'
 import {seed} from './seed'
@@ -9,9 +10,9 @@ const fmt=(v:number)=>(Math.round((v+1e-8)*10)/10).toFixed(1),money=(v:number)=>
 const families=['Claude','GPT','Gemini','DeepSeek','Qwen','MiniMax','Kimi','GLM','Grok','Mistral','Muse','MiMo'],colors=['#d87250','#151f2f','#3978ec','#3c56e0','#7358c9','#e44661','#151e30','#447a99','#212435','#f48923','#4867bf','#64845b','#667589']
 function Icon({n}:{n:string}){let i=families.findIndex(k=>n.startsWith(k));return <i className="logo" style={{background:colors[i<0?12:i]}}>{['✳','◎','✦','D','Q','M','K','Z','𝕏','M','M','Mi'][i]||n[0]}</i>}
 export default function Page(){
-const [data,set]=useState(seed),[dim,D]=useState(0),[w,W]=useState(def),[only,O]=useState(false),[q,Q]=useState(''),[scope,S]=useState('全部模型'),[sort,B]=useState(0),[rev,R]=useState(false),[dialog,M]=useState(''),[hover,H]=useState(''),[width,U]=useState(760),[err,E]=useState(false),[busy,Y]=useState(false)
+const [data,set]=useState<typeof seed & {failed?:boolean,kimi:KimiData}>(seed),[dim,D]=useState(0),[w,W]=useState(def),[only,O]=useState(false),[q,Q]=useState(''),[scope,S]=useState('全部模型'),[sort,B]=useState(0),[rev,R]=useState(false),[dialog,M]=useState(''),[hover,H]=useState(''),[width,U]=useState(760),[err,E]=useState(false),[busy,Y]=useState(false)
 const [harness,showHarness]=useState(false)
-useEffect(()=>{const change=()=>showHarness(['#harness','#hrank','#hmethod','#recent'].includes(location.hash));change();window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change)},[])
+useEffect(()=>{const change=()=>showHarness(['#harness','#hrank','#hmethod','#recent'].includes(location.hash));change();if(location.hash==='#kimi')requestAnimationFrame(()=>document.getElementById('kimi')?.scrollIntoView());window.addEventListener('hashchange',change);return()=>window.removeEventListener('hashchange',change)},[])
 const box=useRef<HTMLDivElement>(null)
 async function refresh(){Y(true);try{let r=await fetch('/api/board',{cache:'no-store'});if(!r.ok)throw Error();set(await r.json());E(false)}catch{E(true)}finally{Y(false)}}
 useEffect(()=>{refresh();let t=setInterval(refresh,300000),o=new ResizeObserver(e=>U(e[0].contentRect.width));o.observe(box.current!);let key=(e:KeyboardEvent)=>{if(e.key==='Escape')M('')};window.addEventListener('keydown',key);return()=>{clearInterval(t);o.disconnect();window.removeEventListener('keydown',key)}},[])
@@ -19,8 +20,10 @@ let total=w.reduce((a,b)=>a+b,0),all=latestRows(data.rows).map(r=>({...r,v:[w.re
 let list=all.filter(r=>scope==='全部模型'||(scope==='国内模型'? /^(DeepSeek|Qwen|Kimi|GLM|MiniMax|MiMo|Doubao|Hunyuan|Seed)/i.test(r.name):scope==='无回退配置'?!r.effort.includes('*'):r.effort.replace('*','')===scope))
 type Row=typeof all[number]
 let best=pareto(list,dim)
-let shown=only?best:list,rank=shown.slice().sort((a,b)=>(rev?-1:1)*(sort===6?a.cost-b.cost:b.v[sort]-a.v[sort])),table=rank.filter(r=>r.name.toLowerCase().includes(q.toLowerCase()))
+const match=(name:string)=>name.toLowerCase().replace(/[\s-]/g,'').includes(q.toLowerCase().replace(/[\s-]/g,''))
+let shown=only?best:list,rank=shown.slice().sort((a,b)=>(rev?-1:1)*(sort===6?a.cost-b.cost:b.v[sort]-a.v[sort])),table=rank.filter(r=>match(r.name))
 let small=width<540,h=small?282:300,L=34,end=width-17,base=h-32,min=Math.max(0,Math.floor((Math.min(...list.map(r=>r.v[dim]),80)-2)/10)*10),max=Math.min(100,Math.ceil((Math.max(...list.map(r=>r.v[dim]),60)+3)/10)*10),lo=Math.min(.03,...list.map(r=>r.cost*.87)),hi=Math.max(12,...list.map(r=>r.cost*1.2)),x=(c:number)=>L+(end-L)*Math.log(c/lo)/Math.log(hi/lo),y=(r:Row)=>12+(base-12)*(max-r.v[dim])/(max-min)
+const preview=!only&&['全部模型','国内模型','无回退配置','max'].includes(scope)&&match(data.kimi.model)&&!data.rows.some(r=>r.name===data.kimi.model)
 let target=shown.find(r=>r.name===hover),detail=all.find(r=>r.name===dialog),occupied:number[][]=[]
 function label(r:Row){let n=r.name.replace('DeepSeek V4.1 Flash','DeepSeek').replace(' (Preview)',''),len=n.length*7.1+10,c=x(r.cost),b=y(r)
 for(let [a,j] of [[c-len/2,b-25],[c+11,b-9],[c-len-10,b-9],[c-len/2,b+9],[c-len,b-26],[c+5,b-26]]){
@@ -28,8 +31,8 @@ if(a<L||a+len>width||j<0||j+16>base||occupied.some(([l,t,z])=>a<l+z&&a+len>l&&j<
 occupied.push([a,j,len]);return <text key={r.name} x={a+3} y={j+13} fill="#f9fafb" fontSize="12" fontWeight="500" style={{pointerEvents:'none'}}>{n}</text>}}
 function exportCSV(){let csv=boardCSV(table,best,names,data.release);let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='Robin-'+data.release+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 return <><header><div className="wrap bar"><strong><span className="mark"><b/><b/><b/></span>Robin Benchmark</strong>{!harness&&<nav><a href="#front">前沿分析</a><a href="#rank">模型排名</a></nav>}<a className="hswitch" href={harness?'#front':'#harness'}>{harness?'模型选型':'Harness 适配榜'}</a><button className="plain method" onClick={()=>harness?document.getElementById('hmethod')?.scrollIntoView():M('method')}><BookOpen/>评分方法</button></div></header>
-{harness&&<Harness/>}<main hidden={harness} className="wrap" id="front"><div className="row title"><div><h1>模型选型看板</h1><div className="meta">LiveBench 2.0　/　{data.release}　·　{all.length} 个配置 · 每家最多 3 款 <button className="plain" title="读取站点最新快照" aria-label="读取最新快照" onClick={refresh}><RotateCw className={busy?'spin':''}/></button></div></div><div className="row btns"><button aria-label="自定义权重" onClick={()=>M('weight')}><SlidersHorizontal/>自定义权重</button><button aria-label="导出 CSV" className="black" onClick={exportCSV}><Download/>导出 CSV</button></div></div>
-{err&&<p>同步服务暂不可用，当前显示上次可用快照。</p>}
+{harness&&<Harness kimi={data.kimi}/>}<main hidden={harness} className="wrap" id="front"><div className="row title"><div><h1>模型选型看板</h1><div className="meta">LiveBench 2.0　/　{data.release}　·　{all.length} 个配置 · 每家最多 3 款 <button className="plain" title="读取站点最新快照" aria-label="读取最新快照" onClick={refresh}><RotateCw className={busy?'spin':''}/></button></div></div><div className="row btns"><button aria-label="自定义权重" onClick={()=>M('weight')}><SlidersHorizontal/>自定义权重</button><button aria-label="导出 CSV" className="black" onClick={exportCSV}><Download/>导出 CSV</button></div></div>
+{(err||data.failed)&&<p>同步服务暂不可用，当前显示上次可用快照。</p>}
 <div className="row controls"><div className="tabs">{names.map((n,i)=><button key={n} className={dim===i?'active':''} onClick={()=>{D(i);B(i);R(false);H('')}}>{n}</button>)}</div><label className="select"><select aria-label="筛选模型" value={scope} onChange={e=>S(e.target.value)}>{['全部模型','国内模型','无回退配置','max','xhigh','high'].map(s=><option key={s}>{s}</option>)}</select><ChevronDown/></label></div>
 <div className="panel"><section><div className="row"><h2>成本与能力</h2><div className="legend"><span/>其他模型<b/>帕累托前沿</div></div><div className="cap">{names[dim]}（分）</div>
 <div ref={box} className="plot" onMouseLeave={()=>H('')}><svg width="100%" height={h} role="img" aria-label="成本与得分散点图"><defs><linearGradient id="wash" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#ff8052" stopOpacity=".17"/><stop offset="1" stopColor="#ff8052" stopOpacity="0"/></linearGradient></defs>
@@ -41,7 +44,8 @@ return <><header><div className="wrap bar"><strong><span className="mark"><b/><b
 <div className="axis">每成功任务成本（USD · 对数刻度）</div></section>
 <aside><div className="row"><h2><TrendingUp/>前沿模型</h2><em>{best.length}</em></div><div className="items">{best.map(r=><button key={r.name} onMouseEnter={()=>H(r.name)} onMouseLeave={()=>H('')} onClick={()=>M(r.name)} className={hover===r.name?'lit':''}><span>{r.name}<small>{money(r.cost)}</small></span><strong>{fmt(r.v[dim])}</strong></button>)}</div></aside></div>
 <div id="rank" className="row rt"><h2>模型排名 <small>{table.length}</small></h2><div className="row btns"><label className="check"><input type="checkbox" checked={only} onChange={e=>O(e.target.checked)}/>仅看前沿</label><label className="search"><Search/><input placeholder="搜索模型" value={q} onChange={e=>Q(e.target.value)}/></label></div></div>
-<div className="table"><table><thead><tr><th>排名</th><th>模型 / 推理档位</th>{[...names,'成本 $'].map((n,i)=><th key={n}><button onClick={()=>{R(sort===i?!rev:false);B(i)}} className={sort===i?'sorted':''}>{n}<ArrowUpDown/></button></th>)}</tr></thead><tbody>
+{preview&&<KimiReference data={data.kimi}/>}
+<div className="table" hidden={preview&&!table.length}><table><thead><tr><th>排名</th><th>模型 / 推理档位</th>{[...names,'成本 $'].map((n,i)=><th key={n}><button onClick={()=>{R(sort===i?!rev:false);B(i)}} className={sort===i?'sorted':''}>{n}<ArrowUpDown/></button></th>)}</tr></thead><tbody>
 {table.map(r=><tr key={r.name} onClick={()=>M(r.name)}><td>{rank.indexOf(r)+1}</td><td><button className="model"><Icon n={r.name}/>{r.name} <small>{r.effort}</small>{best.includes(r)&&<TrendingUp/>}</button></td>{r.v.map((v,i)=><td key={i} className={i===dim?'bold':''}>{fmt(v)}<div className="meter"><b style={{width:v+'%',background:i===dim?'#ff7445':'#bbc6d6'}}/></div></td>)}<td>{money(r.cost)}</td></tr>)}</tbody></table>{!table.length&&<p>没有匹配的模型</p>}</div>
 <footer>数据源 <a href="https://livebench.ai/" target="_blank">LiveBench 2.0</a>　·　全套任务成本，非单项报价　·　* 含模型回退 {data.checked&&' · 最近核验 '+new Date(data.checked).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}</footer>
 </main>
